@@ -394,6 +394,66 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
+    'appends session _meta.systemPrompt to the model-facing system prompt without persisting it',
+    async () => {
+      homeDir = await mkdtemp(join(tmpdir(), 'acp-system-prompt-'));
+      model = createFakeModel();
+      await model.listen();
+      await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+      client = await createTestClient({ homeDir });
+      const c = client;
+      await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+
+      const hostA = 'Host instructions for session A (sentinel-a).';
+      const hostB = 'Host instructions for session B (sentinel-b).';
+      const params = (systemPrompt: string) => ({
+        cwd: homeDir,
+        mcpServers: [],
+        _meta: { systemPrompt },
+      });
+      const expectTurnSystemPrompt = async (sessionId: string, host: string): Promise<void> => {
+        model!.script(say('ok'));
+        await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hello' }] });
+        const system = model!.requests().at(-1)!.view.system;
+        expect(system.endsWith(`\n\n${host}`)).toBe(true);
+        expect(system.length).toBeGreaterThan(host.length + 100);
+        expect(system.match(/sentinel-/g)).toHaveLength(1);
+        expect(JSON.stringify(model!.requests().at(-1)!.view.messages)).not.toContain('sentinel-');
+      };
+
+      const { sessionId: a } = (await c.send('session/new', params(hostA))) as {
+        sessionId: string;
+      };
+      const { sessionId: b } = (await c.send('session/new', params(hostB))) as {
+        sessionId: string;
+      };
+      await c.waitForSessionUpdate('available_commands_update', 10_000);
+      await expectTurnSystemPrompt(a, hostA);
+      await expectTurnSystemPrompt(b, hostB);
+
+      for (const method of ['session/load', 'session/resume']) {
+        await c.send('session/close', { sessionId: a });
+        await c.send(method, { sessionId: a, ...params(hostA) });
+        await expectTurnSystemPrompt(a, hostA);
+      }
+      const forked = (await c.send('session/fork', { sessionId: a, ...params(hostB) })) as {
+        sessionId: string;
+      };
+      await expectTurnSystemPrompt(forked.sessionId, hostB);
+
+      await c.close();
+      client = undefined;
+      const sessionsDir = join(homeDir, 'sessions');
+      for (const entry of await readdir(sessionsDir, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const content = await readFile(join(entry.parentPath, entry.name), 'utf8');
+        expect(content, entry.name).not.toContain('sentinel-');
+      }
+    },
+    30_000,
+  );
+
+  it(
     'session/delete removes the session and a second delete reports invalid_params',
     async () => {
       const c = await boot();

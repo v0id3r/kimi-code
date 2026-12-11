@@ -18,7 +18,7 @@ import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
-import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
+import { createMicroCompactionResolver, createStructureRecovery, createStructureResolver } from './projectionPolicy';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
@@ -27,6 +27,7 @@ import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 
+import { IAgentMicroCompactionService } from '#/agent/microCompaction/microCompaction';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { visibilityClientKind } from '#/app/clientKind/clientKind';
@@ -346,6 +347,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.loop = loop;
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(this.projector));
+    loop.policy.addResolver(createMicroCompactionResolver(() => this.microCompaction, () => loop.state.turn !== undefined));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
     loop.policy.addResolver(createStructureResolver(this.projector));
@@ -451,6 +453,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private get toolSelect(): IAgentToolSelectService {
     return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolSelectService));
+  }
+
+  private get microCompaction(): IAgentMicroCompactionService {
+    return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentMicroCompactionService));
   }
 
   data(): ProfileData {

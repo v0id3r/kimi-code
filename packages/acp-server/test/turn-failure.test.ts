@@ -175,11 +175,9 @@ test('streams a background task notification between editor prompts', { timeout:
 
     model.hold('counting').release();
     await model.hold('report').reached();
-    expect(await promptAnswer(client, sessionId, overlapping)).toMatchObject({
-      error: { code: -32600, data: { code: 'turn.agent_busy' } },
-    });
+    const queued = promptAnswer(client, sessionId, overlapping);
     model.hold('report').release();
-    await expect.poll(() => agentText(client, sessionId)).toBe(started + finished);
+    expect(await queued).toEqual({ result: { stopReason: 'end_turn' } });
     const readCallId = updates()
       .filter((update) => update.sessionUpdate === 'tool_call')
       .find((update) => update.toolCallId.endsWith(':notification_read'))?.toolCallId;
@@ -191,10 +189,9 @@ test('streams a background task notification between editor prompts', { timeout:
     }));
     expect(model.requests('main')[2]?.texts('user').join('\n')).toContain('type="task.completed"');
 
-    await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(2);
-    expect(await promptAnswer(client, sessionId, 'What is next?')).toEqual({ result: { stopReason: 'end_turn' } });
+    await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(3);
     expect(agentText(client, sessionId)).toBe(started + finished + next);
-    expect(model.requests('main').map((request) => request.texts('user').join('\n')).join('\n')).not.toContain(overlapping);
+    expect(model.requests('main').at(-1)?.texts('user').join('\n')).toContain(overlapping);
   });
 });
 
@@ -326,6 +323,9 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       skills: [],
       hostCommands: [],
       pendingPromptAborts: new Set(),
+      chainedPrompts: new Set(),
+      promptChain: Promise.resolve(),
+      steerWaiters: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       klient: { global: { kosong: { listModels: async () => [] } } },
