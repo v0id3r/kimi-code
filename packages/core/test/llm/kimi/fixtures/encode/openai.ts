@@ -62,7 +62,7 @@ export const kimiOpenAIEncodeFixtures = [{
     usedTokens: 300,
     options: {
       extras: {
-        extra_body: { nested: { enabled: true }, custom: 'inside' },
+        extra_body: { nested: { enabled: true }, custom: 'inside', prompt_cache_options: { mode: 'implicit', ttl: '5m' } },
         user: 'outside',
       },
     },
@@ -70,6 +70,7 @@ export const kimiOpenAIEncodeFixtures = [{
   expected: {
     params: {
       model: 'kimi-for-coding',
+      prompt_cache_options: { mode: 'implicit', ttl: '5m' },
       messages: [
         {
           role: 'system',
@@ -170,6 +171,7 @@ export const kimiOpenAIEncodeFixtures = [{
   expected: {
     params: {
       model: 'test-model',
+      prompt_cache_options: { mode: 'implicit', ttl: '1h' },
       messages: [
         { role: 'user', content: 'first' },
         {
@@ -200,6 +202,7 @@ export const kimiOpenAIEncodeFixtures = [{
       model: 'test-model',
       messages: [{ role: 'user', content: 'hi' }],
       prompt_cache_key: 'kimi-cache-1',
+      prompt_cache_options: { mode: 'implicit', ttl: '1h' },
     },
   },
 }] satisfies KimiOpenAIEncodeFixture[];
