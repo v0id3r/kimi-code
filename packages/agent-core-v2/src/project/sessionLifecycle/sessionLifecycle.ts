@@ -22,6 +22,7 @@ export interface CreateSessionOptions {
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
   readonly clientKind?: ClientKind;
+  readonly systemPromptAppend?: string;
   readonly prepare?: (session: ISessionScopeHandle) => Promise<void>;
 }
 
@@ -38,6 +39,7 @@ export interface ResumeSessionOptions {
   readonly additionalDirs?: readonly string[];
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
+  readonly systemPromptAppend?: string;
 }
 
 export interface MoveSessionOptions {
