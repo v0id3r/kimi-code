@@ -525,7 +525,36 @@ entries:
       - kind: explicit
         test: tests/e2e/scenarios/cache/page-refresh-keeps-the-prefix.spec.ts
 
+  - id: D11
+    operation: Replace old tool results with saved-output pointers when micro-compaction triggers
+    promise: breaks
+    break:
+      at: history
+      reason: The request projection replaces selected tool results; the persisted transcript retains their full text.
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/microCompaction/microCompactionService.test.ts
+        case: saves cleared outputs, writes a micro_compaction.apply record, and projects markers
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/microCompaction/microCompactionService.test.ts
+        case: fires with idle reason after a restored session idled past the cache TTL
+
 sources:
+  - kind: resolver
+    name: micro-compaction
+    affects: request
+    entries: [D11]
+
+  - kind: record
+    name: micro_compaction.apply
+    affects: request
+    entries: [D11]
+
+  - kind: config
+    name: microCompaction
+    affects: request
+    entries: [D11]
+
   - kind: resolver
     name: agent-media
     affects: request
