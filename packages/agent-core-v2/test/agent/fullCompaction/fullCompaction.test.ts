@@ -3013,6 +3013,37 @@ describe('FullCompaction', () => {
     }
   });
 
+  it.each([
+    { limit: 20_000, used: 18_000, reserve: 18_000, ratio: 0.5, compact: false },
+    { limit: 20_000, used: 21_000, reserve: 0, ratio: 0.99, compact: true },
+    { limit: 370_000, used: 28_000, reserve: 0, ratio: 0.99, compact: true },
+  ])('applies the process auto-compact limit $limit at $used tokens', async ({
+    limit, used, reserve, ratio, compact,
+  }) => {
+    vi.stubEnv('KIMI_AUTO_COMPACT_TOKEN_LIMIT', String(limit));
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: {
+        providers: {},
+        loopControl: { reservedContextSize: reserve, compactionTriggerRatio: ratio },
+      },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 32_000 },
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', used);
+
+    if (compact) model().lane('compaction').script(say('Compacted summary.'));
+    model().script(say('Answered.'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'small prompt' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(eventIndex(events, 'compaction.started') >= 0).toBe(compact);
+    expect(model().requests()).toHaveLength(compact ? 2 : 1);
+    await ctx.expectResumeMatches();
+  });
+
   it('triggers auto compaction when the latest assistant usage crosses the reserved threshold', async () => {
     const ctx = await openTestAgent({
       model: model(),

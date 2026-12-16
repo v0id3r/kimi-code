@@ -1,5 +1,6 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { Service } from "#/_base/di/service";
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { defineState } from '#/state/state';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -120,6 +121,16 @@ class CompactionTruncatedError extends Error {
   }
 }
 
+function autoCompactTokenLimit(bootstrap: IBootstrapService): number | undefined {
+  const raw = bootstrap.getEnv('KIMI_AUTO_COMPACT_TOKEN_LIMIT')?.trim();
+  if (!raw) return undefined;
+  const limit = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(limit) || limit <= 0) {
+    throw new Error('KIMI_AUTO_COMPACT_TOKEN_LIMIT must be a positive integer');
+  }
+  return limit;
+}
+
 export const fullCompactionCompactionCountInTurnKey = defineState<number>(
   'fullCompaction.compactionCountInTurn',
   () => 0,
@@ -170,6 +181,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @ISessionRunGate private readonly runGate: ISessionRunGate,
+    @IBootstrapService bootstrap: IBootstrapService,
   ) {
     super();
     this.states.contributeState(fullCompactionKey);
@@ -182,6 +194,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this.strategy = new RuntimeCompactionStrategy(
       () => this.resolveModelContextWithEffectiveMax(),
       (message) => this.tokenCounting.estimateMessage(message),
+      undefined,
+      autoCompactTokenLimit(bootstrap),
     );
     this._register(
       this.dispatcher.afterRestore('full-compaction', () => {
