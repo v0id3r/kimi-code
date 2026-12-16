@@ -25,6 +25,7 @@ import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 
+import { IAgentMicroCompactionService } from '#/agent/microCompaction/microCompaction';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { visibilityClientKind } from '#/app/clientKind/clientKind';
@@ -346,6 +347,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     };
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(structurePolicy));
+    loop.policy.addResolver({
+      id: 'micro-compaction',
+      resolve: async (request) => {
+        const micro = this.microCompaction;
+        if (loop.state.turn !== undefined) await micro.prepareForTurnRequest();
+        if (!micro.active()) return request;
+        const messages = micro.projectMessages(request.content.messages);
+        return messages === request.content.messages ? request : { ...request, content: { ...request.content, messages } };
+      },
+    });
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
     loop.policy.addResolver(createStructureResolver(structurePolicy));
@@ -450,6 +461,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private get toolSelect(): IAgentToolSelectService {
     return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolSelectService));
+  }
+
+  private get microCompaction(): IAgentMicroCompactionService {
+    return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentMicroCompactionService));
   }
 
   data(): ProfileData {

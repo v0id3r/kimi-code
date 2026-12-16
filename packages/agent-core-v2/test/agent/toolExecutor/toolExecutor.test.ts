@@ -147,6 +147,7 @@ beforeEach(() => {
       reg.defineInstance(IAgentToolResultTruncationService, {
         _serviceBrand: undefined,
         truncateForModel: (input) => truncateForModel(input),
+        saveToolResult: async () => undefined,
         isSpillFilePath: () => false,
         isWireJournalPath: () => false,
       });

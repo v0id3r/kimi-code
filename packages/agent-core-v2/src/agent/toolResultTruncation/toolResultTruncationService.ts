@@ -126,19 +126,19 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
     return normalized.startsWith(`${sessionsDir}/`) && basename(normalized) === AGENT_WIRE_RECORD_KEY;
   }
 
-  private async saveToolResult(
+  async saveToolResult(
     toolName: string,
     toolCallId: string,
     text: string,
+    onError?: (error: unknown, path: string) => void,
   ): Promise<{ readonly outputPath: string; readonly preservedChars: number } | undefined> {
+    const key = `${safeToolResultFileStem(toolName, toolCallId)}-${randomUUID()}.txt`;
+    const outputPath = join(this.bootstrap.homeDir, this.storageScope, key);
     try {
-      const key = `${safeToolResultFileStem(toolName, toolCallId)}-${randomUUID()}.txt`;
       await this.storage.write(this.storageScope, key, encoder.encode(text), { atomic: true });
-      return {
-        outputPath: join(this.bootstrap.homeDir, this.storageScope, key),
-        preservedChars: text.length,
-      };
-    } catch {
+      return { outputPath, preservedChars: text.length };
+    } catch (error) {
+      onError?.(error, outputPath);
       return undefined;
     }
   }
@@ -193,7 +193,7 @@ function shapeStringPerLine(
   return { text: out.join(''), truncated };
 }
 
-function persistableToolResultText(output: ExecutableToolResult['output']): string {
+export function persistableToolResultText(output: ExecutableToolResult['output']): string {
   if (typeof output === 'string') return output;
   let text = '';
   for (const part of output) {
