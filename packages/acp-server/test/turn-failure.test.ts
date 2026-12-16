@@ -12,7 +12,7 @@ import {
   type PromptWaitOptions,
 } from '@moonshot-ai/agent-core-v2';
 import { deferred, gate, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, fakeModelConfig, finishWith, held, httpError, read, say, withUsage } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -184,11 +184,9 @@ test('streams a background task notification between editor prompts', { timeout:
 
     model.hold('counting').release();
     await model.hold('report').reached();
-    expect(await promptAnswer(client, sessionId, overlapping)).toMatchObject({
-      error: { code: -32600, data: { code: 'turn.agent_busy' } },
-    });
+    const queued = promptAnswer(client, sessionId, overlapping);
     model.hold('report').release();
-    await expect.poll(() => agentText(client, sessionId)).toBe(started + finished);
+    expect(await queued).toEqual({ result: { stopReason: 'end_turn' } });
     const readCallId = updates()
       .filter((update) => update.sessionUpdate === 'tool_call')
       .find((update) => update.toolCallId.endsWith(':notification_read'))?.toolCallId;
@@ -200,10 +198,9 @@ test('streams a background task notification between editor prompts', { timeout:
     }));
     expect(model.requests('main')[2]?.texts('user').join('\n')).toContain('type="task.completed"');
 
-    await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(2);
-    expect(await promptAnswer(client, sessionId, 'What is next?')).toEqual({ result: { stopReason: 'end_turn' } });
+    await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(3);
     expect(agentText(client, sessionId)).toBe(started + finished + next);
-    expect(model.requests('main').map((request) => request.texts('user').join('\n')).join('\n')).not.toContain(overlapping);
+    expect(model.requests('main').at(-1)?.texts('user').join('\n')).toContain(overlapping);
   });
 });
 
@@ -232,7 +229,9 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
   const answer = 'The parser reads tokens.';
   const firstContinuation = 'First goal step.';
   const secondContinuation = 'Second goal step.';
-  model.script(say(answer), say(firstContinuation), say(secondContinuation));
+  model.script(...[answer, firstContinuation, secondContinuation].map((text, index) =>
+    withUsage({ input: 10, output: index + 1, cacheRead: 0, cacheWrite: 0 }, say(text)),
+  ));
 
   await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
     const live = getLiveSessionById(client.server.core.accessor, sessionId);
@@ -265,7 +264,7 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
     try {
       const pending = promptAnswer(client, sessionId, 'Describe the parser.');
       await launchReached.promise;
-      for (const text of ['Run the first goal step.', 'Run the second goal step.']) {
+      for (const [index, text] of ['Run the first goal step.', 'Run the second goal step.'].entries()) {
         loop.notify({
           message: {
             role: 'user',
@@ -273,14 +272,17 @@ test('emits usage updates for every queued autonomous turn behind a slow prompt 
             origin: { kind: 'system_trigger', name: 'goal_continuation' },
           },
         });
+        await vi.waitFor(() => {
+          expect(model.requests('main')).toHaveLength(index + 2);
+          expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+        }, { timeout: 5_000 });
       }
-      await vi.waitFor(() => {
-        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
-        expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
-      });
       releaseLaunch.open();
       expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
       await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(3);
+      expect(updatesOf(client, sessionId, 'usage_update')).toMatchObject(
+        [1, 2, 3].map((outputTokens) => ({ _meta: { usage: { outputTokens } } })),
+      );
       expect(agentText(client, sessionId)).toBe(answer + firstContinuation + secondContinuation);
     } finally {
       releaseLaunch.open();
@@ -397,6 +399,10 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
+      chainedPrompts: new Set(),
+      promptChain: Promise.resolve(),
+      usageChain: Promise.resolve(),
+      steerWaiters: new Map(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
