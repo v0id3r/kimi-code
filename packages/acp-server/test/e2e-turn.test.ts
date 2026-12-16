@@ -14,6 +14,9 @@ import {
   fakeModelConfig,
   held,
   reply,
+  batch,
+  withUsage,
+  type UsageSpec,
   say,
   write,
   type FakeModel,
@@ -23,6 +26,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AcpInteractionBridge } from '../src/interaction-bridge';
 import { AcpSession, mapPromptLaunchError } from '../src/session';
+import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 import { solidPngBase64 } from './_helpers/png';
 
@@ -32,6 +38,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   let model: FakeModel | undefined;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (client !== undefined) {
       await client.close();
       client = undefined;
@@ -83,7 +90,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
   it('drives initialize → new → prompt and streams the assistant text as agent_message_chunk', async () => {
     const c = await boot();
-    model!.script(say('hello from the scripted model'));
+    model!.script(withUsage({ input: 0, output: 1, cacheRead: 0, cacheWrite: 0 }, say('hello from the scripted model')));
 
     const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
       sessionId: string;
@@ -97,7 +104,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
 
     const chunk = await c.waitForSessionUpdate('agent_message_chunk', 10_000);
-    const update = (chunk.params as { update?: { content?: { text?: string } } }).update;
+    const update = (
+      chunk.params as { update?: { content?: { text?: string } } }
+    ).update;
     expect(update?.content?.text).toContain('hello from the scripted model');
 
     const result = (await promptPromise) as { stopReason: string };
@@ -106,11 +115,116 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const usage = await c.waitForSessionUpdate('usage_update', 10_000);
     const usageUpdate = (
-      usage.params as { update?: { used?: number; size?: number; cost?: unknown } }
+      usage.params as {
+        update?: {
+          used?: number;
+          size?: number;
+          cost?: unknown;
+          _meta?: { usage?: Record<string, number> };
+        };
+      }
     ).update;
     expect(usageUpdate?.size).toBe(262144);
     expect(usageUpdate?.used).toBeGreaterThan(0);
     expect(usageUpdate?.cost).toBeUndefined();
+    expect(usageUpdate?._meta?.usage).toEqual({
+      inputTokens: 0,
+      outputTokens: 1,
+      totalTokens: 1,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+    });
+  }, 30_000);
+
+  it('maps the engine token usage onto usage_update _meta.usage (OpenAI/Codex fields)', async () => {
+    const c = await boot();
+    model!.script(withUsage({ input: 18, output: 5, cacheRead: 30, cacheWrite: 0 }, say('token report')));
+
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    const prompt = await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'report usage' }],
+    });
+    expect((prompt as { stopReason: string }).stopReason).toBe('end_turn');
+
+    const usage = await c.waitForSessionUpdate('usage_update', 10_000);
+    const meta = (
+      usage.params as { update?: { _meta?: { usageId?: string; usage?: Record<string, number> } } }
+    ).update?._meta;
+    expect(typeof meta?.usageId).toBe('string');
+    expect(meta?.usage).toEqual({
+      inputTokens: 48,
+      outputTokens: 5,
+      totalTokens: 53,
+      cacheReadInputTokens: 30,
+      cacheCreationInputTokens: 0,
+    });
+  }, 30_000);
+
+  type UsageMeta = { usageId?: string; usage?: Record<string, number> };
+  const FIRST_USAGE = { input: 11, output: 5, cacheRead: 30, cacheWrite: 7 };
+  const SECOND_USAGE = { input: 2, output: 3, cacheRead: 40, cacheWrite: 0 };
+
+  function usageReports(c: TestClient): (UsageMeta | undefined)[] {
+    return c
+      .sessionUpdates()
+      .map((m) => (m.params as { update?: { sessionUpdate?: string; _meta?: UsageMeta } }).update)
+      .filter((u) => u?.sessionUpdate === 'usage_update')
+      .map((u) => u?._meta);
+  }
+
+  async function promptWithUsage(c: TestClient, sessionId: string, usage: UsageSpec) {
+    const before = usageReports(c).length;
+    model!.script(withUsage(usage, say('turn')));
+    await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'turn' }] });
+    await vi.waitFor(
+      () => {
+        expect(usageReports(c).length).toBe(before + 1);
+      },
+      { timeout: 10_000 },
+    );
+    return usageReports(c).at(-1);
+  }
+
+  it('reports each turn its own tokens under a distinct usageId', async () => {
+    const c = await boot();
+    const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const first = await promptWithUsage(c, sessionId, FIRST_USAGE);
+    const second = await promptWithUsage(c, sessionId, SECOND_USAGE);
+    expect(first?.usage).toMatchObject({ inputTokens: 48, outputTokens: 5 });
+    expect(second?.usage).toEqual({
+      inputTokens: 42,
+      outputTokens: 3,
+      totalTokens: 45,
+      cacheReadInputTokens: 40,
+      cacheCreationInputTokens: 0,
+    });
+    expect(second?.usageId).not.toBe(first?.usageId);
+  }, 30_000);
+
+  it('does not re-report restored session usage after a host restart', async () => {
+    const c = await boot();
+    const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    await promptWithUsage(c, sessionId, FIRST_USAGE);
+    await c.close();
+
+    const restarted = await createTestClient({ homeDir: homeDir! });
+    client = restarted;
+    await restarted.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await restarted.send('session/load', { sessionId, cwd: homeDir, mcpServers: [] });
+
+    const report = await promptWithUsage(restarted, sessionId, SECOND_USAGE);
+    expect(report?.usage).toMatchObject({ inputTokens: 42, outputTokens: 3 });
   }, 30_000);
 
   it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
@@ -331,10 +445,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(history).toContain('\\"Pick many\\":\\"X, Z\\"');
   }, 30_000);
 
-  it('rejects a second prompt while a turn is in flight', async () => {
+  it('queues a second prompt behind a turn parked at an approval and answers it after', async () => {
     const c = await boot();
+    const prompts = vi.spyOn(AcpSession.prototype, 'prompt');
     model!.script(call('Bash', { command: 'printf busy_probe > approval-probe.txt' }, { id: 'call_busy' }));
     model!.script(say('done'));
+    model!.script(say('second answer'));
 
     let answerPermission: ((response: unknown) => void) | undefined;
     const permissionSeen = new Promise<void>((seen) => {
@@ -357,17 +473,22 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     });
     await permissionSeen;
 
-    await expect(
-      c.send('session/prompt', {
-        sessionId: created.sessionId,
-        prompt: [{ type: 'text', text: 'again' }],
-      }),
-    ).rejects.toThrow(/another turn is already in progress/);
+    const secondPrompt = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'again' }],
+    });
+    let answered = false;
+    void secondPrompt.then(() => { answered = true; });
+    await vi.waitFor(() => { expect(prompts).toHaveBeenCalledTimes(2); });
+    expect(answered).toBe(false);
 
     answerPermission!({ outcome: { outcome: 'selected', optionId: 'approve_once' } });
     const result = (await firstPrompt) as { stopReason: string };
     expect(result.stopReason).toBe('end_turn');
-    expect(model!.requests().length).toBe(2);
+    const second = (await secondPrompt) as { stopReason: string };
+    expect(second.stopReason).toBe('end_turn');
+    expect(model!.requests().length).toBe(3);
+    expect(chunkTexts(c)).toContain('second answer');
   }, 30_000);
 
   it('settles as cancelled when cancel arrives while the launch is in flight', async () => {
@@ -974,6 +1095,429 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       }
     }, 30_000);
   });
+
+  function agentLoop(c: TestClient, sessionId: string): IAgentLoopService {
+    const session = getLiveSessionById(c.server.core.accessor, sessionId)!;
+    return session.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+  }
+
+  function injectNotification(c: TestClient, sessionId: string, promptId: string, text: string): void {
+    const session = getLiveSessionById(c.server.core.accessor, sessionId);
+    const agentHandle = session?.accessor.get(IAgentLifecycleService).handleOf('main');
+    const loop = agentHandle?.accessor.get(IAgentLoopService);
+    expect(loop).toBeDefined();
+    loop!.notify(
+      createUserMessage(text, {
+        promptId,
+        origin: { kind: 'injection', variant: 'test_notification' } as PromptOrigin,
+      }),
+    );
+  }
+
+  function chunkTexts(c: TestClient): string[] {
+    return c
+      .sessionUpdates()
+      .map((m) => (m.params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update)
+      .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+      .map((u) => u?.content?.text ?? '');
+  }
+
+  it('advertises native steering in initialize _meta', async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
+    model = createFakeModel();
+    await model.listen();
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    client = await createTestClient({ homeDir });
+    const init = (await client.send('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: {},
+    })) as { _meta?: { steering?: { supported?: boolean; waitForCompletion?: boolean } } };
+    expect(init._meta?.steering?.supported).toBe(true);
+    expect(init._meta?.steering?.waitForCompletion).toBe(true);
+  }, 30_000);
+
+  it('injects a steering prompt into the running turn and settles with it', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const gate = model!.hold('gate');
+    model!.script(held('gate', say('main answer')));
+    const prompt1 = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'main question' }],
+    });
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(1); }, { timeout: 10_000 });
+
+    model!.script(say('answer with the steer included'));
+    const admission = vi.spyOn(agentLoop(c, created.sessionId), 'notifyClient');
+    const steerPromise = c.send('_session/steering', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'also consider this' }],
+      waitForCompletion: true,
+    });
+    await vi.waitFor(() => { expect(admission).toHaveBeenCalledTimes(1); });
+    await admission.mock.results[0]!.value;
+    gate.release();
+
+    const result1 = (await prompt1) as { stopReason: string };
+    expect(result1.stopReason).toBe('end_turn');
+    const steered = (await steerPromise) as { outcome: string; stopReason: string };
+    expect(steered.outcome).toBe('injected');
+    expect(steered.stopReason).toBe('end_turn');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(2); }, { timeout: 10_000 });
+    expect(chunkTexts(c)).toContain('answer with the steer included');
+  }, 30_000);
+
+  it('settles an idle steer even when its turn ends before the launch returns', async () => {
+    const c = await boot();
+    model!.script(say('steer answer'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const loop = agentLoop(c, created.sessionId);
+    const notify = loop.notifyClient.bind(loop);
+    vi.spyOn(loop, 'notifyClient').mockImplementationOnce(async (input) => {
+      const admission = await notify(input);
+      await c.waitForSessionUpdate('usage_update');
+      return admission;
+    });
+    const steered = (await c.send('_session/steering', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'question via steering' }],
+      waitForCompletion: true,
+    })) as { outcome: string; stopReason: string };
+    expect(steered.outcome).toBe('startedNewTurn');
+    expect(steered.stopReason).toBe('end_turn');
+    expect(chunkTexts(c)).toContain('steer answer');
+  }, 30_000);
+
+  it('cancels the independent turn started by steering while idle', async () => {
+    const c = await boot();
+    const { sessionId } = await c.send('session/new', { cwd: homeDir, mcpServers: [] }) as NewSessionResponse;
+    const gate = model!.hold('steer');
+    model!.script(held('steer', say('must not finish')));
+    const pending = c.send('_session/steering', {
+      sessionId, prompt: [{ type: 'text', text: 'standalone' }], waitForCompletion: true,
+    });
+    try {
+      await gate.reached();
+      c.notify('session/cancel', { sessionId });
+      await expect(pending).resolves.toMatchObject({ stopReason: 'cancelled' });
+      await vi.waitFor(() => expect(agentLoop(c, sessionId).snapshot().state).toBe('idle'));
+    } finally {
+      gate.release();
+    }
+  }, 30_000);
+
+  it('aborting a steering request does not stop the original prompt', async () => {
+    const c = await boot();
+    const { sessionId } = await c.send('session/new', { cwd: homeDir, mcpServers: [] }) as NewSessionResponse;
+    const sessions = vi.spyOn(AcpSession.prototype, 'prompt');
+    const gate = model!.hold('foreground');
+    const adopted = model!.hold('adopted');
+    model!.script(held('foreground', say('answer')), held('adopted', say('answer with steer')));
+    const pending = c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'main' }] });
+    try {
+      await gate.reached();
+      const session = sessions.mock.contexts[0] as AcpSession;
+      const notify = vi.spyOn(agentLoop(c, sessionId), 'notifyClient');
+      const blocks = [{ type: 'text' as const, text: 'steer' }];
+      await expect(session.steer(blocks, true, AbortSignal.abort())).resolves.toMatchObject({ stopReason: 'cancelled' });
+      expect(notify).not.toHaveBeenCalled();
+      const controller = new AbortController();
+      const steer = session.steer(blocks, true, controller.signal);
+      await adopted.reached();
+      controller.abort();
+      await expect(steer).resolves.toMatchObject({ stopReason: 'cancelled' });
+    } finally {
+      gate.release();
+      adopted.release();
+    }
+    await expect(pending).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(chunkTexts(c)).toContain('answer with steer');
+  }, 30_000);
+
+  it('settles an adopted steering call as cancelled on session/cancel', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const first = model!.hold('first');
+    const second = model!.hold('second');
+    model!.script(held('first', say('main answer')));
+    model!.script(held('second', say('answer with the steer included')));
+    const prompt1 = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'main question' }],
+    });
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(1); }, { timeout: 10_000 });
+
+    const steerPromise = c.send('_session/steering', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'also consider this' }],
+      waitForCompletion: true,
+    });
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(2); }, { timeout: 10_000 });
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    const steered = (await steerPromise) as { outcome: string; stopReason: string };
+    expect(steered.outcome).toBe('injected');
+    expect(steered.stopReason).toBe('cancelled');
+
+    first.release();
+    second.release();
+    await prompt1;
+  }, 30_000);
+
+  it('holds a prompt submitted during an engine-internal turn and answers it once the queue drains', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const first = model!.hold('first');
+    model!.script(held('first', say('notification turn work')));
+    injectNotification(c, created.sessionId, 'task:test:completed', '<notification>task done</notification>');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(1); }, { timeout: 10_000 });
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'user question' }],
+    });
+    let answered = false;
+    void promptPromise.then(() => { answered = true; });
+    await vi.waitFor(() => { expect(agentLoop(c, created.sessionId).snapshot().queue).toHaveLength(1); });
+    expect(answered).toBe(false);
+
+    model!.script(say('answer after the queue'));
+    first.release();
+
+    const result = (await promptPromise) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(2); }, { timeout: 10_000 });
+
+    const texts = chunkTexts(c);
+    expect(texts.indexOf('notification turn work')).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf('answer after the queue')).toBeGreaterThan(texts.indexOf('notification turn work'));
+
+    await vi.waitFor(() => expect(usageReports(c)).toHaveLength(2));
+    const states = c.sessionUpdates().flatMap((m) => {
+      const { update } = m.params as { update: { _meta?: { jaz?: { stateUpdate?: { state: string } } } } };
+      return update._meta?.jaz?.stateUpdate?.state ?? [];
+    });
+    expect(states).toEqual(['working', 'idle', 'working', 'idle']);
+  }, 30_000);
+
+  it('rolls a prompt_only flush into the follow-up notification turn instead of settling empty', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const first = model!.hold('first');
+    model!.script(held('first', withUsage(FIRST_USAGE, say('notify one work'))));
+    injectNotification(c, created.sessionId, 'task:one:completed', '<notification>one</notification>');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(1); }, { timeout: 10_000 });
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'queued user question' }],
+    });
+    await vi.waitFor(() => { expect(agentLoop(c, created.sessionId).snapshot().queue).toHaveLength(1); });
+    injectNotification(c, created.sessionId, 'task:two:completed', '<notification>two</notification>');
+
+    model!.script(withUsage(SECOND_USAGE, say('notify two answers the question')));
+    first.release();
+
+    const result = (await promptPromise) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(2); }, { timeout: 10_000 });
+    expect(chunkTexts(c)).toContain('notify two answers the question');
+    await vi.waitFor(() => {
+      expect(usageReports(c).map((report) => report?.usage?.outputTokens)).toEqual([5, 3]);
+    });
+  }, 30_000);
+
+  type WorkUpdate = {
+    sessionUpdate?: string;
+    asyncTaskId?: string;
+    state?: string;
+    canStop?: boolean;
+    _meta?: { jaz?: { stateUpdate?: { state?: string; tasks?: string[] } } };
+  };
+
+  const workUpdates = (c: TestClient): WorkUpdate[] =>
+    c
+      .sessionUpdates()
+      .map((m) => (m.params as { update?: WorkUpdate }).update ?? {})
+      .filter((u) => u._meta?.jaz?.stateUpdate !== undefined || u.asyncTaskId !== undefined);
+
+  const backgroundSleep = (id: string, seconds: number) => call('Bash', {
+    command: `sleep ${seconds}`, description: 'nap', run_in_background: true,
+  }, { id });
+
+  async function bootBackground(): Promise<{ c: TestClient; sessionId: string }> {
+    const c = await boot();
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    return { c, sessionId: created.sessionId };
+  }
+
+  it('answers session/prompt only after the turns mid-turn background notifications start', async () => {
+    const { c, sessionId } = await bootBackground();
+    model!.script(batch(backgroundSleep('call_a', 1), backgroundSleep('call_b', 1)));
+    model!.script(call('Bash', { command: 'sleep 3' }, { id: 'call_fg' }));
+    model!.script(say('read the finished task'));
+
+    const result = (await c.send('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: 'run it' }],
+    })) as { stopReason: string };
+
+    expect(result.stopReason).toBe('end_turn');
+    expect(model!.requests().length).toBe(3);
+    const response = c.received.findIndex((m) => (m.result as { stopReason?: string } | undefined)?.stopReason !== undefined);
+    const answer = c.received.findIndex(
+      (m) => (m.params as { update?: { content?: { text?: string } } } | undefined)?.update?.content?.text === 'read the finished task',
+    );
+    expect(answer).toBeGreaterThanOrEqual(0);
+    expect(answer).toBeLessThan(response);
+    const updates = workUpdates(c);
+    const tasks = updates.filter((u) => u.sessionUpdate === 'async_task_spawned').map((u) => u.asyncTaskId);
+    expect(tasks).toHaveLength(2);
+    const states = updates.flatMap((u) => u._meta?.jaz?.stateUpdate ?? []);
+    expect(states).toEqual([
+      { state: 'working', tasks: [] },
+      { state: 'idle', stopReason: 'end_turn', tasks: expect.any(Array) },
+    ]);
+    expect(states[1]?.tasks?.toSorted()).toEqual(tasks.toSorted());
+  }, 30_000);
+
+  it('reports the run a background task starts after the prompt with the task it took in', async () => {
+    const { c, sessionId } = await bootBackground();
+    model!.script(backgroundSleep('call_bg', 1));
+    model!.script(say('started in the background'));
+    model!.script(say('the task finished'));
+
+    const result = (await c.send('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: 'run it' }],
+    })) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+    expect(model!.requests().length).toBe(2);
+
+    await vi.waitFor(() => { expect(workUpdates(c)).toHaveLength(6); }, { timeout: 10_000 });
+    const updates = workUpdates(c);
+    const task = updates[1]?.asyncTaskId;
+    expect(updates.map((u) => u.sessionUpdate === 'session_info_update' ? u._meta?.jaz?.stateUpdate : u.state)).toEqual([
+      { state: 'working', tasks: [] },
+      undefined,
+      { state: 'idle', stopReason: 'end_turn', tasks: [] },
+      'completed',
+      { state: 'working', tasks: [task] },
+      { state: 'idle', stopReason: 'end_turn', tasks: [] },
+    ]);
+    expect(chunkTexts(c)).toContain('the task finished');
+  }, 30_000);
+
+  it('stops a background task on _session/async_task/stop', async () => {
+    const { c, sessionId } = await bootBackground();
+    model!.script(backgroundSleep('call_bg', 30));
+    model!.script(say('started in the background'));
+    model!.script(say('the task was stopped'));
+    await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'run it' }] });
+
+    const spawned = workUpdates(c).find((u) => u.sessionUpdate === 'async_task_spawned');
+    expect(spawned?.canStop).toBe(true);
+    const stop = { sessionId, asyncTaskId: spawned!.asyncTaskId };
+    expect(await c.send('_session/async_task/stop', stop)).toEqual({ stopped: true });
+    await vi.waitFor(() => {
+      expect(workUpdates(c).find((u) => u.sessionUpdate === 'async_task_state_update')?.state).toBe('stopped');
+    }, { timeout: 10_000 });
+    expect(await c.send('_session/async_task/stop', stop)).toEqual({ stopped: false });
+    await vi.waitFor(() => { expect(chunkTexts(c)).toContain('the task was stopped'); });
+  }, 30_000);
+
+  it('cancels a prompt still queued behind an engine-internal turn', async () => {
+    const c = await boot();
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const first = model!.hold('first');
+    model!.script(held('first', say('notify work')));
+    injectNotification(c, created.sessionId, 'task:test:completed', '<notification>one</notification>');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(1); }, { timeout: 10_000 });
+
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'queued message' }],
+    });
+    await vi.waitFor(() => { expect(agentLoop(c, created.sessionId).snapshot().queue).toHaveLength(1); });
+    c.notify('session/cancel', { sessionId: created.sessionId });
+
+    const result = (await promptPromise) as { stopReason: string };
+    expect(result.stopReason).toBe('cancelled');
+
+    first.release();
+    await agentLoop(c, created.sessionId).settled();
+    expect(agentLoop(c, created.sessionId).snapshot().queue).toHaveLength(0);
+    expect(model!.requests().length).toBe(1);
+  }, 30_000);
+
+  it('queues a second prompt behind the in-flight one and answers both in order', async () => {
+    const c = await boot();
+    const prompts = vi.spyOn(AcpSession.prototype, 'prompt');
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const first = model!.hold('first');
+    model!.script(held('first', say('first answer')));
+    const prompt1 = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'first' }],
+    });
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(1); }, { timeout: 10_000 });
+
+    model!.script(say('second answer'));
+    const prompt2 = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'second' }],
+    });
+    let answered = false;
+    void prompt2.then(() => { answered = true; });
+    await vi.waitFor(() => { expect(prompts).toHaveBeenCalledTimes(2); });
+    expect(answered).toBe(false);
+    expect(model!.requests().length).toBe(1);
+
+    first.release();
+    const result1 = (await prompt1) as { stopReason: string };
+    const result2 = (await prompt2) as { stopReason: string };
+    expect(result1.stopReason).toBe('end_turn');
+    expect(result2.stopReason).toBe('end_turn');
+    await vi.waitFor(() => { expect(model!.requests().length).toBe(2); }, { timeout: 10_000 });
+
+    const texts = chunkTexts(c);
+    expect(texts.indexOf('first answer')).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf('second answer')).toBeGreaterThan(texts.indexOf('first answer'));
+  }, 30_000);
 });
 
 describe('mapPromptLaunchError', () => {
@@ -1372,7 +1916,14 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
   type ToolCallUpdate = {
     sessionUpdate?: string;
     status?: string;
-    content?: Array<{ type?: string; terminalId?: string; content?: { text?: string } }>;
+    content?: Array<{
+      type?: string;
+      terminalId?: string;
+      path?: string;
+      oldText?: string;
+      newText?: string;
+      content?: { type?: string; text?: string };
+    }>;
   };
 
   const toolCallUpdates = (c: TestClient): ToolCallUpdate[] =>
@@ -1534,5 +2085,22 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
     const completed = toolCallUpdates(c).find((u) => u.status === 'completed');
     const text = completed?.content?.map((entry) => entry.content?.text ?? '').join('\n') ?? '';
     expect(text).toContain('hello_from_bash');
+  }, 30_000);
+
+  it('keeps the Edit diff in the completed tool call content', async () => {
+    const c = await boot({});
+    const path = join(homeDir!, 'note.txt');
+    await writeFile(path, 'before\n');
+    model!.script(call('Edit', { path, old_string: 'before\n', new_string: 'after\n' }, { id: 'call_edit' }));
+    model!.script(say('edited'));
+
+    const { stopReason } = await runPrompt(c);
+    expect(stopReason).toBe('end_turn');
+
+    const completed = toolCallUpdates(c).find((u) => u.status === 'completed');
+    expect(completed?.content).toEqual([
+      { type: 'diff', path, oldText: 'before\n', newText: 'after\n' },
+      { type: 'content', content: { type: 'text', text: `Replaced 1 occurrence in ${path}` } },
+    ]);
   }, 30_000);
 });
