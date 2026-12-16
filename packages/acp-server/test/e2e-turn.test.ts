@@ -1196,19 +1196,31 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(chunkTexts(c)).toContain('steer answer');
   }, 30_000);
 
-  it('cancels the independent turn started by steering while idle', async () => {
+  it.each(['before admission', 'while running'])('cancels an idle steer %s', async (when) => {
     const c = await boot();
     const { sessionId } = await c.send('session/new', { cwd: homeDir, mcpServers: [] }) as NewSessionResponse;
     const gate = model!.hold('steer');
     model!.script(held('steer', say('must not finish')));
+    const loop = agentLoop(c, sessionId);
+    if (when === 'before admission') {
+      const cancel = vi.spyOn(AcpSession.prototype, 'cancel');
+      const notify = loop.notifyClient.bind(loop);
+      vi.spyOn(loop, 'notifyClient').mockImplementationOnce(async (input) => {
+        c.notify('session/cancel', { sessionId });
+        await vi.waitUntil(() => cancel.mock.calls.length > 0);
+        const admission = await notify(input);
+        await gate.reached();
+        return admission;
+      });
+    }
     const pending = c.send('_session/steering', {
       sessionId, prompt: [{ type: 'text', text: 'standalone' }], waitForCompletion: true,
     });
     try {
       await gate.reached();
-      c.notify('session/cancel', { sessionId });
+      if (when === 'while running') c.notify('session/cancel', { sessionId });
       await expect(pending).resolves.toMatchObject({ stopReason: 'cancelled' });
-      await vi.waitFor(() => expect(agentLoop(c, sessionId).snapshot().state).toBe('idle'));
+      await vi.waitFor(() => expect(loop.snapshot().state).toBe('idle'));
     } finally {
       gate.release();
     }
@@ -1343,7 +1355,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     await vi.waitFor(() => { expect(model!.requests().length).toBe(2); }, { timeout: 10_000 });
     expect(chunkTexts(c)).toContain('notify two answers the question');
     await vi.waitFor(() => {
-      expect(usageReports(c).map((report) => report?.usage?.outputTokens)).toEqual([5, 3]);
+      expect(usageReports(c).map((report) => report?.usage?.['outputTokens'])).toEqual([5, 3]);
     });
   }, 30_000);
 
