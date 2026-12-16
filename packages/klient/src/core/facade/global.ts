@@ -117,6 +117,7 @@ export interface GlobalSessionsFacade {
     title?: string;
     mcpServers?: Readonly<Record<string, McpServerConfig>>;
     environmentId?: string;
+    systemPromptAppend?: string;
   }): Promise<SessionMeta>;
 }
 
@@ -329,9 +330,9 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
       get: (id) => call('sessionIndex', 'get', [id]) as Promise<SessionSummary | undefined>,
       countActive: (projectIds) =>
         call('sessionIndex', 'count', [{ projectIds }]) as Promise<number>,
-      create: async ({ workDir, additionalDirs, title, mcpServers, environmentId }) => {
+      create: async ({ workDir, additionalDirs, title, mcpServers, environmentId, systemPromptAppend }) => {
         const handle = (await scoped({}, 'sessionManager', 'create', [
-          { workDir, additionalDirs, mcpServers, environmentId },
+          { workDir, additionalDirs, mcpServers, environmentId, systemPromptAppend },
         ])) as { id: string };
         const scope = { sessionId: handle.id };
         const meta = (await scoped(scope, 'sessionMetadata', 'read', [])) as SessionMeta;

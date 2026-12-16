@@ -814,6 +814,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       sessionScope,
       cwd: environment?.environmentId === LOCAL_ENVIRONMENT_ID ? environment.cwd : opts.workDir,
       clientKind: opts.clientKind,
+      systemPromptAppend: opts.systemPromptAppend,
     });
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       session_id: opts.sessionId,
@@ -1113,6 +1114,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       additionalDirs: opts?.additionalDirs,
       mcpServers: opts?.mcpServers,
       disabledMcpSources: opts?.disabledMcpSources,
+      systemPromptAppend: opts?.systemPromptAppend,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
     try {
       await handle.accessor.get(ISessionSnapshotService).initializeOnce(
