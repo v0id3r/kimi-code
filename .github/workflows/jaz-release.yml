@@ -1,0 +1,48 @@
+name: Jaz Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: 'Native bundle run id whose artifacts become release assets'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify native bundle run
+        env:
+          RUN_ID: ${{ inputs.run-id }}
+        run: |
+          [[ $RUN_ID =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e '
+            .path == ".github/workflows/manual-native-bundle.yml" and
+            .head_repository.full_name == env.GH_REPO and
+            .head_sha == env.GITHUB_SHA and .conclusion == "success"'
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: kimi-code-native-*
+          path: bundle
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify and publish all platforms
+        run: |
+          version=$(gh api "repos/$GH_REPO/contents/apps/kimi-code/package.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' | jq -er .version)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-jaz\.[0-9]+$ ]]
+          assets=()
+          for platform in {darwin,linux,win32}-{arm64,x64}; do
+            dir="bundle/kimi-code-native-$platform"
+            file="kimi-code-$platform.zip"
+            (cd "$dir" && sha256sum --check "$file.sha256")
+            assets+=("$dir/$file")
+          done
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Kimi Code $version" --notes "Kimi Code $version - Jaz fork build (unsigned)." "${assets[@]}"
