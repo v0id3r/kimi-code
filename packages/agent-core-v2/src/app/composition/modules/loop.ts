@@ -4,6 +4,8 @@ import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompacti
 import { AgentFullCompactionService } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
+import { IAgentMicroCompactionService } from '#/agent/microCompaction/microCompaction';
+import { AgentMicroCompactionService } from '#/agent/microCompaction/microCompactionService';
 import { IAgentTaskService } from '#/agent/task/task';
 import { AgentTaskOutputService, IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { AgentTaskHistoryService, AgentTaskRequestService, IAgentTaskHistoryService } from '#/agent/task/taskService';
@@ -25,6 +27,7 @@ export function loopModule(): CompositionModule {
       add(IAgentLoopService, AgentLoopService, ScopeActivation.OnScopeCreated, 'loop');
       add(IAgentConversationUndoService, AgentConversationUndoService, ScopeActivation.OnScopeCreated, 'undo');
       add(IAgentFullCompactionService, AgentFullCompactionService, ScopeActivation.OnScopeCreated, 'fullCompaction');
+      add(IAgentMicroCompactionService, AgentMicroCompactionService, ScopeActivation.OnScopeCreated, 'microCompaction');
     },
   };
 }

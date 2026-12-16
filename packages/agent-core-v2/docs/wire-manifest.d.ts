@@ -26,71 +26,72 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (64 record types)
-//   changeNotifier.snapshot            changeNotifier.snapshot                                    src/agent/changeNotifier/changeNotifierOps.ts
-//   config.update                      (none)                                                     src/agent/profile/profileOps.ts
-//   context.append_loop_event          changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
-//   context.append_message             (none)                                                     src/agent/contextMemory/contextEvents.ts
-//   context.apply_compaction           changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
-//   context.clear                      changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
-//   context.undo                       changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
-//   cron.add                           (none)                                                     src/features/cron/cronOps.ts
-//   cron.cursor                        (none)                                                     src/features/cron/cronOps.ts
-//   cron.delete                        (none)                                                     src/features/cron/cronOps.ts
-//   environment.set_binding            environmentBinding, workdirMove                            src/agent/environmentBinding/environmentBindingOps.ts
-//   file_history.checkpoint            fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
-//   file_history.tracked               fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
-//   forked                             (none)                                                     src/session/agentLifecycle/forked.ts
-//   full_compaction.begin              fullCompaction                                             src/agent/fullCompaction/compactionOps.ts
-//   full_compaction.cancel             fullCompaction                                             src/agent/fullCompaction/compactionOps.ts
-//   full_compaction.complete           fullCompaction                                             src/agent/fullCompaction/compactionOps.ts
-//   goal.clear                         (none)                                                     src/features/goal/goalOps.ts
-//   goal.create                        (none)                                                     src/features/goal/goalOps.ts
-//   goal.update                        (none)                                                     src/features/goal/goalOps.ts
-//   interaction.request                (none)                                                     src/features/interaction/interactionOps.ts
-//   interaction.resolved               (none)                                                     src/features/interaction/interactionOps.ts
-//   interruptionReminder.recorded      interruptionReminder                                       src/features/interruptionReminder/interruptionReminderOps.ts
-//   interruptionReminder.requested     interruptionReminder                                       src/features/interruptionReminder/interruptionReminderOps.ts
-//   llm.request                        llm.requestTrace                                           src/agent/loop/llmRequestOps.ts
-//   llm.tools_snapshot                 llm.requestTrace                                           src/agent/loop/llmRequestOps.ts
-//   mcp.server_failed                  mcp.failures                                               src/agent/mcp/mcpFailureOps.ts
-//   mcp.server_failure_resolved        mcp.failures                                               src/agent/mcp/mcpFailureOps.ts
-//   mcp.tools_discovered               mcp.discovery                                              src/agent/mcp/mcpDiscoveryOps.ts
-//   permission.record_approval_result  permissionRules                                            src/agent/permissionRules/permissionRulesOps.ts
-//   permission.set_mode                permissionMode, permissionMode.configured                  src/agent/permissionMode/permissionModeOps.ts
-//   plan_mode.cancel                   plan                                                       src/features/plan/planOps.ts
-//   plan_mode.enter                    plan                                                       src/features/plan/planOps.ts
-//   plan_mode.exit                     plan                                                       src/features/plan/planOps.ts
-//   plan.revision                      plan                                                       src/features/plan/planOps.ts
-//   plugin.session_start               pluginSessionStartSnapshot                                 src/agent/plugin/agentPluginOps.ts
-//   profile.bind                       (none)                                                     src/agent/profile/profileOps.ts
-//   prompt.aborted                     (none)                                                     src/agent/prompt/promptEvents.ts
-//   prompt.completed                   (none)                                                     src/agent/prompt/promptEvents.ts
-//   prompt.steered                     (none)                                                     src/agent/prompt/promptEvents.ts
-//   subagent.cancelled                 (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.completed                 (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.failed                    (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.spawned                   (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   subagent.started                   (none)                                                     src/session/subagent/mirrorAgentRun.ts
-//   swarm_mode.enter                   swarm                                                      src/features/swarm/swarmOps.ts
-//   swarm_mode.exit                    swarm                                                      src/features/swarm/swarmOps.ts
-//   task.started                       task                                                       src/agent/task/taskOps.ts
-//   task.terminated                    task                                                       src/agent/task/taskOps.ts
-//   tool_select.initialized            toolSelect                                                 src/features/toolSelect/toolSelectOps.ts
-//   tool_select.tools_changed          toolSelect                                                 src/features/toolSelect/toolSelectOps.ts
-//   tools.register_user_tool           userTool                                                   src/agent/userTool/userToolOps.ts
-//   tools.reset_active_tools           (none)                                                     src/agent/profile/profileOps.ts
-//   tools.set_active_tools             (none)                                                     src/agent/profile/profileOps.ts
-//   tools.settled                      turn                                                       src/agent/loop/turnOps.ts
-//   tools.unregister_user_tool         userTool                                                   src/agent/userTool/userToolOps.ts
-//   tools.update_store                 (none)                                                     src/features/todo/todoOps.ts
-//   tower_mode.enter                   tower, tower.owner                                         src/features/tower/towerOps.ts
-//   tower_mode.exit                    tower, tower.owner                                         src/features/tower/towerOps.ts
-//   turn.cancel                        turn                                                       src/agent/loop/turnOps.ts
-//   turn.ended                         changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/loop/turnOps.ts
-//   turn.prompt                        changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/loop/turnOps.ts
-//   turn.steer                         changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/loop/turnOps.ts
-//   usage.record                       (none)                                                     src/features/usage/agent/usageOps.ts
+// Index (65 record types)
+//   changeNotifier.snapshot            changeNotifier.snapshot                                                     src/agent/changeNotifier/changeNotifierOps.ts
+//   config.update                      (none)                                                                      src/agent/profile/profileOps.ts
+//   context.append_loop_event          changeNotifier.snapshot, interruptionReminder, plan, turn                   src/agent/contextMemory/contextEvents.ts
+//   context.append_message             (none)                                                                      src/agent/contextMemory/contextEvents.ts
+//   context.apply_compaction           changeNotifier.snapshot, interruptionReminder, microCompaction, plan, turn  src/agent/contextMemory/contextEvents.ts
+//   context.clear                      changeNotifier.snapshot, interruptionReminder, microCompaction, plan, turn  src/agent/contextMemory/contextEvents.ts
+//   context.undo                       changeNotifier.snapshot, interruptionReminder, plan, turn                   src/agent/contextMemory/contextEvents.ts
+//   cron.add                           (none)                                                                      src/features/cron/cronOps.ts
+//   cron.cursor                        (none)                                                                      src/features/cron/cronOps.ts
+//   cron.delete                        (none)                                                                      src/features/cron/cronOps.ts
+//   environment.set_binding            environmentBinding, workdirMove                                             src/agent/environmentBinding/environmentBindingOps.ts
+//   file_history.checkpoint            fileHistory                                                                 src/features/fileHistory/fileHistoryOps.ts
+//   file_history.tracked               fileHistory                                                                 src/features/fileHistory/fileHistoryOps.ts
+//   forked                             (none)                                                                      src/session/agentLifecycle/forked.ts
+//   full_compaction.begin              fullCompaction                                                              src/agent/fullCompaction/compactionOps.ts
+//   full_compaction.cancel             fullCompaction                                                              src/agent/fullCompaction/compactionOps.ts
+//   full_compaction.complete           fullCompaction                                                              src/agent/fullCompaction/compactionOps.ts
+//   goal.clear                         (none)                                                                      src/features/goal/goalOps.ts
+//   goal.create                        (none)                                                                      src/features/goal/goalOps.ts
+//   goal.update                        (none)                                                                      src/features/goal/goalOps.ts
+//   interaction.request                (none)                                                                      src/features/interaction/interactionOps.ts
+//   interaction.resolved               (none)                                                                      src/features/interaction/interactionOps.ts
+//   interruptionReminder.recorded      interruptionReminder                                                        src/features/interruptionReminder/interruptionReminderOps.ts
+//   interruptionReminder.requested     interruptionReminder                                                        src/features/interruptionReminder/interruptionReminderOps.ts
+//   llm.request                        llm.requestTrace                                                            src/agent/loop/llmRequestOps.ts
+//   llm.tools_snapshot                 llm.requestTrace                                                            src/agent/loop/llmRequestOps.ts
+//   mcp.server_failed                  mcp.failures                                                                src/agent/mcp/mcpFailureOps.ts
+//   mcp.server_failure_resolved        mcp.failures                                                                src/agent/mcp/mcpFailureOps.ts
+//   mcp.tools_discovered               mcp.discovery                                                               src/agent/mcp/mcpDiscoveryOps.ts
+//   micro_compaction.apply             microCompaction                                                             src/agent/microCompaction/microCompactionOps.ts
+//   permission.record_approval_result  permissionRules                                                             src/agent/permissionRules/permissionRulesOps.ts
+//   permission.set_mode                permissionMode, permissionMode.configured                                   src/agent/permissionMode/permissionModeOps.ts
+//   plan_mode.cancel                   plan                                                                        src/features/plan/planOps.ts
+//   plan_mode.enter                    plan                                                                        src/features/plan/planOps.ts
+//   plan_mode.exit                     plan                                                                        src/features/plan/planOps.ts
+//   plan.revision                      plan                                                                        src/features/plan/planOps.ts
+//   plugin.session_start               pluginSessionStartSnapshot                                                  src/agent/plugin/agentPluginOps.ts
+//   profile.bind                       (none)                                                                      src/agent/profile/profileOps.ts
+//   prompt.aborted                     (none)                                                                      src/agent/prompt/promptEvents.ts
+//   prompt.completed                   (none)                                                                      src/agent/prompt/promptEvents.ts
+//   prompt.steered                     (none)                                                                      src/agent/prompt/promptEvents.ts
+//   subagent.cancelled                 (none)                                                                      src/session/subagent/mirrorAgentRun.ts
+//   subagent.completed                 (none)                                                                      src/session/subagent/mirrorAgentRun.ts
+//   subagent.failed                    (none)                                                                      src/session/subagent/mirrorAgentRun.ts
+//   subagent.spawned                   (none)                                                                      src/session/subagent/mirrorAgentRun.ts
+//   subagent.started                   (none)                                                                      src/session/subagent/mirrorAgentRun.ts
+//   swarm_mode.enter                   swarm                                                                       src/features/swarm/swarmOps.ts
+//   swarm_mode.exit                    swarm                                                                       src/features/swarm/swarmOps.ts
+//   task.started                       task                                                                        src/agent/task/taskOps.ts
+//   task.terminated                    task                                                                        src/agent/task/taskOps.ts
+//   tool_select.initialized            toolSelect                                                                  src/features/toolSelect/toolSelectOps.ts
+//   tool_select.tools_changed          toolSelect                                                                  src/features/toolSelect/toolSelectOps.ts
+//   tools.register_user_tool           userTool                                                                    src/agent/userTool/userToolOps.ts
+//   tools.reset_active_tools           (none)                                                                      src/agent/profile/profileOps.ts
+//   tools.set_active_tools             (none)                                                                      src/agent/profile/profileOps.ts
+//   tools.settled                      turn                                                                        src/agent/loop/turnOps.ts
+//   tools.unregister_user_tool         userTool                                                                    src/agent/userTool/userToolOps.ts
+//   tools.update_store                 (none)                                                                      src/features/todo/todoOps.ts
+//   tower_mode.enter                   tower, tower.owner                                                          src/features/tower/towerOps.ts
+//   tower_mode.exit                    tower, tower.owner                                                          src/features/tower/towerOps.ts
+//   turn.cancel                        turn                                                                        src/agent/loop/turnOps.ts
+//   turn.ended                         changeNotifier.snapshot, interruptionReminder, plan, turn                   src/agent/loop/turnOps.ts
+//   turn.prompt                        changeNotifier.snapshot, interruptionReminder, plan, turn                   src/agent/loop/turnOps.ts
+//   turn.steer                         changeNotifier.snapshot, interruptionReminder, plan, turn                   src/agent/loop/turnOps.ts
+//   usage.record                       microCompaction                                                             src/features/usage/agent/usageOps.ts
 
 /**
  * states: changeNotifier.snapshot
@@ -172,14 +173,14 @@ interface ContextAppendMessagePayload {
 }
 
 /**
- * states: changeNotifier.snapshot, interruptionReminder, plan, turn
+ * states: changeNotifier.snapshot, interruptionReminder, microCompaction, plan, turn
  * owner: src/agent/contextMemory/contextEvents.ts
  * shared base: ...contextCompactionBaseShape
  */
 type ContextApplyCompactionPayload = { _name: 'context.apply_compaction'; } & ({ summary: string, compactedCount: number, contextSummary?: string } | { contextSummary: string, compactedCount: number, summary?: string } | { summary: ContextMessage, count: number, compactedCount?: number });
 
 /**
- * states: changeNotifier.snapshot, interruptionReminder, plan, turn
+ * states: changeNotifier.snapshot, interruptionReminder, microCompaction, plan, turn
  * owner: src/agent/contextMemory/contextEvents.ts
  */
 interface ContextClearPayload {
@@ -540,6 +541,24 @@ interface McpToolsDiscoveredPayload {
     qualified: string;
     toolName: string;
     collidesWith: { kind: 'same_server', toolName: string } | { kind: 'other_server', serverName: string };
+  }[];
+}
+
+/**
+ * states: microCompaction
+ * owner: src/agent/microCompaction/microCompactionOps.ts
+ */
+interface MicroCompactionApplyPayload {
+  _name: 'micro_compaction.apply';
+  agentId: string;
+  reason: 'threshold' | 'idle';
+  clearedCount: number;
+  freedTokens: number;
+  boundary: number;
+  cleared: {
+    toolCallId: string;
+    path: string;
+    tokens: number;
   }[];
 }
 
@@ -1006,7 +1025,7 @@ interface TurnSteerPayload {
 }
 
 /**
- * states: (none)
+ * states: microCompaction
  * owner: src/features/usage/agent/usageOps.ts
  */
 interface UsageRecordPayload {
@@ -1049,6 +1068,7 @@ interface WirePayloadMap {
   "mcp.server_failed": McpServerFailedPayload;
   "mcp.server_failure_resolved": McpServerFailureResolvedPayload;
   "mcp.tools_discovered": McpToolsDiscoveredPayload;
+  "micro_compaction.apply": MicroCompactionApplyPayload;
   "permission.record_approval_result": PermissionRecordApprovalResultPayload;
   "permission.set_mode": PermissionSetModePayload;
   "plan_mode.cancel": PlanModeCancelPayload;

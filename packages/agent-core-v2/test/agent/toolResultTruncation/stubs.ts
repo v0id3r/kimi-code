@@ -8,6 +8,7 @@ export function stubToolResultTruncationService(): ToolResultTruncationServiceSt
   return {
     _serviceBrand: undefined,
     truncateForModel: async ({ result }) => result,
+    saveToolResult: async () => undefined,
     isSpillFilePath: () => false,
     isWireJournalPath: () => false,
   };

@@ -18,6 +18,13 @@ export interface IAgentToolResultTruncationService {
 
   isSpillFilePath(path: string): boolean;
 
+  saveToolResult(
+    toolName: string,
+    toolCallId: string,
+    text: string,
+    onError?: (error: unknown, path: string) => void,
+  ): Promise<{ readonly outputPath: string; readonly preservedChars: number } | undefined>;
+
   isWireJournalPath(path: string): boolean;
 }
 
