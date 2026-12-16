@@ -160,6 +160,7 @@ export interface SteeringResponse {
 interface SteerWaiter {
   turnId?: number;
   awaitingNextTurn?: boolean;
+  queued?: boolean;
   settle: (stopReason: string) => void;
 }
 
@@ -198,8 +199,7 @@ export class AcpSession {
   private readonly takenIn: string[] = [];
   private readonly stoppable = new Set<string>();
   private promptChain: Promise<unknown> = Promise.resolve();
-  private readonly chainedPrompts = new Set<{ cancelled: boolean }>();
-  private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
+  private cancelGeneration = 0;
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
@@ -493,20 +493,17 @@ export class AcpSession {
       }
     }
 
-    return this.enqueuePrompt(async () => {
+    return this.enqueuePrompt(async (generation) => {
       const content = await this.preparePromptContent(blocks);
-      return content === undefined ? { stopReason: 'cancelled' } : this.driveTurn(content);
+      return generation !== this.cancelGeneration ? { stopReason: 'cancelled' } : this.driveTurn(content);
     });
   }
 
-  private enqueuePrompt(task: () => Promise<PromptResponse>): Promise<PromptResponse> {
-    const marker = { cancelled: false };
-    this.chainedPrompts.add(marker);
-    const run = this.promptChain.then(() => {
-      this.chainedPrompts.delete(marker);
-      if (marker.cancelled) return { stopReason: 'cancelled' } as PromptResponse;
-      return task();
-    });
+  private enqueuePrompt(task: (generation: number) => Promise<PromptResponse>): Promise<PromptResponse> {
+    const generation = this.cancelGeneration;
+    const run = this.promptChain.then<PromptResponse>(() =>
+      generation === this.cancelGeneration ? task(generation) : { stopReason: 'cancelled' },
+    );
     this.promptChain = run.catch(() => undefined);
     return run;
   }
@@ -518,8 +515,9 @@ export class AcpSession {
   }
 
   async steer(blocks: readonly ContentBlock[], waitForCompletion: boolean, signal?: AbortSignal): Promise<SteeringResponse> {
+    const generation = this.cancelGeneration;
     const content = signal?.aborted ? undefined : await this.preparePromptContent(blocks);
-    if (content === undefined || signal?.aborted) {
+    if (content === undefined || signal?.aborted || generation !== this.cancelGeneration) {
       return { outcome: 'startedNewTurn', stopReason: 'cancelled' };
     }
     const promptId = randomUUID();
@@ -532,34 +530,26 @@ export class AcpSession {
       const result = await this.agent.steer({ input: content, promptId }).catch((error: unknown) => {
         throw mapPromptLaunchError(error, this.sessionId);
       });
+      const outcome = result.steered === true ? 'injected' : 'startedNewTurn';
+      if (generation !== this.cancelGeneration) {
+        if (result.turn_id !== undefined) this.cancelTarget({ turnId: result.turn_id });
+        else if (result.state === 'queued') this.cancelTarget({ promptId });
+        return { outcome, stopReason: 'cancelled' };
+      }
       if (result.state === 'blocked') {
         throw RequestError.invalidRequest({ code: 'prompt.blocked' }, 'the prompt was blocked');
       }
-      return {
-        outcome: result.steered === true ? 'injected' : 'startedNewTurn',
-        stopReason: completion ? await completion : 'end_turn',
-      };
+      const waiter = this.steerWaiters.get(promptId);
+      if (waiter) waiter.queued = result.state === 'queued';
+      return { outcome, stopReason: completion ? await completion : 'end_turn' };
     } finally {
       signal?.removeEventListener('abort', stopWaiting);
       this.steerWaiters.delete(promptId);
     }
   }
 
-  private async preparePromptContent(
-    blocks: readonly ContentBlock[],
-  ): Promise<readonly ContentPart[] | undefined> {
-    const pending = { aborted: false };
-    this.pendingPromptAborts.add(pending);
-    let content: readonly ContentPart[];
-    try {
-      content = await materializePromptImageParts(
-        acpBlocksToContentParts(blocks),
-        this.resolveMediaStore?.(this.sessionId),
-      );
-    } finally {
-      this.pendingPromptAborts.delete(pending);
-    }
-    return pending.aborted ? undefined : content;
+  private preparePromptContent(blocks: readonly ContentBlock[]): Promise<readonly ContentPart[]> {
+    return materializePromptImageParts(acpBlocksToContentParts(blocks), this.resolveMediaStore?.(this.sessionId));
   }
 
   private async driveUnknownCommand(name: string): Promise<PromptResponse> {
@@ -1086,14 +1076,9 @@ export class AcpSession {
   }
 
   cancel(): void {
-    for (const pending of this.pendingPromptAborts) {
-      pending.aborted = true;
-    }
-    for (const marker of this.chainedPrompts) {
-      marker.cancelled = true;
-    }
+    this.cancelGeneration++;
     for (const [promptId, waiter] of this.steerWaiters) {
-      if (waiter.turnId === undefined && !waiter.awaitingNextTurn) {
+      if (waiter.queued && waiter.turnId === undefined && !waiter.awaitingNextTurn) {
         this.cancelTarget({ promptId });
       }
       waiter.settle('cancelled');
