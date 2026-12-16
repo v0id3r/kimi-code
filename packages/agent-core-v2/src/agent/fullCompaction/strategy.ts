@@ -37,6 +37,7 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
     private readonly context: () => ProfileModelContext,
     private readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
     readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
+    private readonly autoCompactTokenLimit?: number,
   ) { }
 
   shouldCompact(usedSize: number): boolean {
@@ -73,6 +74,13 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
   }
 
   private config(model: ProfileModelContext = this.context()): CompactionConfig {
+    if (this.autoCompactTokenLimit !== undefined) {
+      const maxSize = model.model.maxInputSize ?? model.model.maxContextSize ?? 0;
+      return {
+        ...DEFAULT_COMPACTION_CONFIG,
+        reservedContextSize: Math.max(0, maxSize - this.autoCompactTokenLimit),
+      };
+    }
     const triggerRatio = model.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
     const blockRatio = Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio);
     return {

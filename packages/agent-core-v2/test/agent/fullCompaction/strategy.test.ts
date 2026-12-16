@@ -1,3 +1,4 @@
+import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -55,6 +56,34 @@ describe('DefaultCompactionStrategy', () => {
 });
 
 describe('RuntimeCompactionStrategy', () => {
+  it('recomputes the absolute limit when the input window or model changes', () => {
+    const large = { provider: 'kimi', name: 'large', maxContextSize: 1_048_576 };
+    let model: LlmModelSpec = large;
+    const strategy = new RuntimeCompactionStrategy(() => ({
+      model,
+      modelAlias: model.name,
+      maxOutputSize: undefined,
+      alwaysThinking: undefined,
+      thinkingLevel: 'off',
+      reservedContextSize: 674_576,
+      compactionTriggerRatio: 0.5,
+      compactionMaxAttempts: undefined,
+    }), undefined, undefined, 600_000);
+
+    function expectThreshold(limit: number) {
+      expect(strategy.shouldCompact(limit - 1)).toBe(false);
+      expect(strategy.shouldCompact(limit)).toBe(true);
+      expect(strategy.shouldBlock(limit - 1)).toBe(false);
+      expect(strategy.shouldBlock(limit)).toBe(true);
+    }
+
+    expectThreshold(600_000);
+    model = { ...large, maxInputSize: 500_000 };
+    expectThreshold(425_000);
+    model = { ...large, name: 'small', maxContextSize: 262_144 };
+    expectThreshold(222_823);
+  });
+
   it('uses the resolved model ratios and exposes the configured retention strategy', () => {
     const custom: CompactionRetentionStrategy = {
       id: 'custom-retention',
