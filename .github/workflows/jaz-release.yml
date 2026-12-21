@@ -1,12 +1,6 @@
 name: Jaz Release
 
-on:
-  workflow_dispatch:
-    inputs:
-      run-id:
-        description: 'Native bundle run id whose artifacts become release assets'
-        required: true
-        type: string
+on: workflow_dispatch
 
 permissions:
   contents: write
@@ -18,31 +12,32 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
+      SOURCE: 25656018f09f68878ea185ec5e4f9d0ec6c746b7
+      RUN_ID: "50893817342"
     steps:
-      - name: Verify native bundle run
-        env:
-          RUN_ID: ${{ inputs.run-id }}
+      - name: Verify the five completed builds
         run: |
-          [[ $RUN_ID =~ ^[0-9]+$ ]]
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e '
             .path == ".github/workflows/manual-native-bundle.yml" and
             .head_repository.full_name == env.GH_REPO and
-            .head_sha == env.GITHUB_SHA and .conclusion == "success"'
+            .head_sha == env.SOURCE and .status == "completed"'
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" > jobs.json
+          jq -e '.jobs[] | select(.name == "build / Native bundle (darwin-arm64)" and .conclusion == "cancelled") | .id' jobs.json
+          for platform in darwin-x64 {linux,win32}-{arm64,x64}; do
+            jq -e --arg job "build / Native bundle ($platform)" '.jobs[] | select(.name == $job and .conclusion == "success") | .id' jobs.json
+          done
       - uses: actions/download-artifact@v6
         with:
-          pattern: kimi-code-native-*
           path: bundle
-          run-id: ${{ inputs.run-id }}
+          run-id: 50893817342
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify and publish all platforms
+      - name: Publish Kimi Code 2.10.2-jaz.1
         run: |
-          version=$(gh api "repos/$GH_REPO/contents/apps/kimi-code/package.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' | jq -er .version)
-          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-jaz\.[0-9]+$ ]]
           assets=()
-          for platform in {darwin,linux,win32}-{arm64,x64}; do
+          for platform in darwin-x64 {linux,win32}-{arm64,x64}; do
             dir="bundle/kimi-code-native-$platform"
             file="kimi-code-$platform.zip"
             (cd "$dir" && sha256sum --check "$file.sha256")
             assets+=("$dir/$file")
           done
-          gh release create "v$version" --target "$GITHUB_SHA" --title "Kimi Code $version" --notes "Kimi Code $version - Jaz fork build (unsigned)." "${assets[@]}"
+          gh release create v2.10.2-jaz.1 --target "$SOURCE" --title "Kimi Code 2.10.2-jaz.1" --notes "Kimi Code 2.10.2-jaz.1 - Jaz fork build (unsigned). The macOS arm64 runner was unavailable." "${assets[@]}"
