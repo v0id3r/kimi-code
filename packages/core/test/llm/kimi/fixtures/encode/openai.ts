@@ -217,6 +217,7 @@ export const kimiOpenAIEncodeFixtures = [{
   expected: {
     params: {
       model: 'kimi-for-coding',
+      prompt_cache_options: { mode: 'implicit', ttl: '1h' },
       messages: [{ role: 'user', content: 'hi' }],
       max_completion_tokens: 1000,
     },
@@ -234,6 +235,7 @@ export const kimiOpenAIEncodeFixtures = [{
   expected: {
     params: {
       model: 'kimi-for-coding',
+      prompt_cache_options: { mode: 'implicit', ttl: '1h' },
       messages: [{ role: 'user', content: 'hi' }],
       max_completion_tokens: 400,
     },
@@ -251,6 +253,7 @@ export const kimiOpenAIEncodeFixtures = [{
   expected: {
     params: {
       model: 'kimi-for-coding',
+      prompt_cache_options: { mode: 'implicit', ttl: '1h' },
       messages: [{ role: 'user', content: 'hi' }],
     },
   },
